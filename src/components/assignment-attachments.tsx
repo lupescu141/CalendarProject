@@ -149,7 +149,7 @@ export function AssignmentAttachments({ assignmentId, uploadedBy, userId }: Assi
       <View style={styles.header}>
         <Text style={styles.title}>ATTACHMENTS</Text>
         <Pressable accessibilityRole="button" disabled={uploading} onPress={() => void pickAndUpload()} style={styles.attachButton}>
-          <Ionicons name="attach" size={17} color="#D6453D" />
+          <Ionicons name="attach" size={17} color="#ED1C24" />
           <Text style={styles.attachText}>{uploading ? "UPLOADING..." : "ADD FILE"}</Text>
         </Pressable>
       </View>
@@ -164,7 +164,7 @@ export function AssignmentAttachments({ assignmentId, uploadedBy, userId }: Assi
           onPress={() => void download(attachment)}
           style={styles.fileRow}
         >
-          <Ionicons name="document-attach-outline" size={18} color="#D6453D" />
+          <Ionicons name="document-attach-outline" size={18} color="#ED1C24" />
           <View style={styles.fileDetails}>
             <Text numberOfLines={1} style={styles.filename}>{attachment.filename}</Text>
             <Text style={styles.meta}>{attachment.uploaded_by} · {formatSize(attachment.file_size)} · {attachment.date_created}</Text>
@@ -178,15 +178,15 @@ export function AssignmentAttachments({ assignmentId, uploadedBy, userId }: Assi
 }
 
 const styles = StyleSheet.create({
-  container: { borderBottomColor: "#E6E6E6", borderBottomWidth: 1, borderTopColor: "#E6E6E6", borderTopWidth: 1, marginVertical: 17, paddingVertical: 12 },
+  container: { borderBottomColor: "#E2E2E2", borderBottomWidth: 1, borderTopColor: "#E2E2E2", borderTopWidth: 1, marginVertical: 17, paddingVertical: 12 },
   header: { alignItems: "center", flexDirection: "row", justifyContent: "space-between", marginBottom: 8 },
-  title: { color: "#111111", fontSize: 10, fontWeight: "900", letterSpacing: 1.2 },
+  title: { color: "#333333", fontSize: 10, fontWeight: "900", letterSpacing: 1.2 },
   attachButton: { alignItems: "center", flexDirection: "row", gap: 4, padding: 6 },
-  attachText: { color: "#D6453D", fontSize: 10, fontWeight: "900", letterSpacing: 0.6 },
-  empty: { color: "#888888", fontSize: 12, paddingVertical: 5 },
-  fileRow: { alignItems: "center", borderColor: "#EEEEEE", borderRadius: 5, borderWidth: 1, flexDirection: "row", gap: 9, marginTop: 6, padding: 9 },
+  attachText: { color: "#ED1C24", fontSize: 10, fontWeight: "900", letterSpacing: 0.6 },
+  empty: { color: "#858585", fontSize: 12, paddingVertical: 5 },
+  fileRow: { alignItems: "center", backgroundColor: "#FFFFFF", borderColor: "#E2E2E2", borderRadius: 8, borderWidth: 1, flexDirection: "row", gap: 9, marginTop: 6, padding: 9 },
   fileDetails: { flex: 1 },
   filename: { color: "#333333", fontSize: 12, fontWeight: "700" },
-  meta: { color: "#888888", fontSize: 10, marginTop: 3 },
-  error: { color: "#B53A33", fontSize: 11, marginTop: 7 },
+  meta: { color: "#858585", fontSize: 10, marginTop: 3 },
+  error: { color: "#FF7777", fontSize: 11, marginTop: 7 },
 });
