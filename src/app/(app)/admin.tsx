@@ -28,6 +28,7 @@ import {
   type UserRecord,
 } from "../../lib/adminApi";
 import { mergeStyleSheets } from "../../lib/mergeStyleSheets";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 
 const today = new Date();
 const defaultDueDate = new Date(
@@ -740,9 +741,7 @@ export default function Admin() {
                             </Text>
                             <View
                               onLayout={({ nativeEvent }) =>
-                                setTimelineMonthWidth(
-                                  nativeEvent.layout.width,
-                                )
+                                setTimelineMonthWidth(nativeEvent.layout.width)
                               }
                               style={styles.timelineMonthHeader}
                             >
@@ -1046,135 +1045,145 @@ export default function Admin() {
                   keyboardShouldPersistTaps="handled"
                   showsVerticalScrollIndicator={false}
                 >
-                  <Text style={styles.feedbackLabel}>
-                    CREATED {formatCreatedDate(selectedAssignment.date_created)}
-                  </Text>
-                  {editingAssignment ? (
-                    <>
-                      <TextInput
-                        multiline
-                        onChangeText={setAssignmentDescriptionDraft}
-                        placeholder="What needs to be done?"
-                        placeholderTextColor="#999999"
-                        style={[styles.input, styles.descriptionInput]}
-                        value={assignmentDescriptionDraft}
-                      />
-                      <Text style={styles.inputLabel}>DUE DATE</Text>
-                      <TextInput
-                        onChangeText={setAssignmentDueDateDraft}
-                        placeholder="YYYY-MM-DD"
-                        placeholderTextColor="#999999"
-                        style={styles.input}
-                        value={assignmentDueDateDraft}
-                      />
-                      <Pressable
-                        accessibilityRole="button"
-                        disabled={assignmentSaving}
-                        onPress={saveAssignmentDetails}
-                        style={[
-                          styles.saveButton,
-                          assignmentSaving && styles.disabledButton,
-                        ]}
-                      >
-                        <Text style={styles.saveText}>
-                          {assignmentSaving ? "SAVING..." : "SAVE CHANGES"}
-                        </Text>
-                        <Ionicons name="checkmark" size={18} color="#FFFFFF" />
-                      </Pressable>
-                    </>
-                  ) : (
-                    <Text style={styles.feedbackDescription}>
-                      {selectedAssignment.description}
-                    </Text>
-                  )}
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Send notification"
-                    disabled={
-                      notificationSaving || selectedAssignment.important === 1
-                    }
-                    onPress={sendNotification}
-                    style={[
-                      styles.notifyButton,
-                      (notificationSaving ||
-                        selectedAssignment.important === 1) &&
-                        styles.disabledButton,
-                    ]}
+                  <KeyboardAwareScrollView
+                    bottomOffset={95}
+                    contentContainerStyle={styles.container}
                   >
-                    <Ionicons
-                      name="notifications-outline"
-                      size={17}
-                      color="#FFFFFF"
-                    />
-                    <Text style={styles.saveText}>
-                      {selectedAssignment.important === 1
-                        ? "NOTIFICATION SENT"
-                        : notificationSaving
-                          ? "SENDING..."
-                          : "NOTIFY"}
+                    <Text style={styles.feedbackLabel}>
+                      CREATED{" "}
+                      {formatCreatedDate(selectedAssignment.date_created)}
                     </Text>
-                  </Pressable>
-                  <Text style={styles.feedbackSectionTitle}>FEEDBACK</Text>
-                  {parseFeedback(selectedAssignment.feedback).map(
-                    (entry, index) => {
-                      const isNotification =
-                        entry.speaker.toUpperCase() === "NOTIFICATION";
-                      return (
-                        <View
-                          key={`${entry.speaker}-${index}`}
+                    {editingAssignment ? (
+                      <>
+                        <TextInput
+                          multiline
+                          onChangeText={setAssignmentDescriptionDraft}
+                          placeholder="What needs to be done?"
+                          placeholderTextColor="#999999"
+                          style={[styles.input, styles.descriptionInput]}
+                          value={assignmentDescriptionDraft}
+                        />
+                        <Text style={styles.inputLabel}>DUE DATE</Text>
+                        <TextInput
+                          onChangeText={setAssignmentDueDateDraft}
+                          placeholder="YYYY-MM-DD"
+                          placeholderTextColor="#999999"
+                          style={styles.input}
+                          value={assignmentDueDateDraft}
+                        />
+                        <Pressable
+                          accessibilityRole="button"
+                          disabled={assignmentSaving}
+                          onPress={saveAssignmentDetails}
                           style={[
-                            styles.feedbackMessage,
-                            entry.speaker.toUpperCase() === "ADMIN" &&
-                              styles.adminMessage,
-                            isNotification && styles.notificationMessage,
+                            styles.saveButton,
+                            assignmentSaving && styles.disabledButton,
                           ]}
                         >
-                          <Text style={styles.feedbackSpeaker}>
-                            {entry.speaker.toUpperCase()}
+                          <Text style={styles.saveText}>
+                            {assignmentSaving ? "SAVING..." : "SAVE CHANGES"}
                           </Text>
-                          <Text style={styles.feedbackMessageText}>
-                            {entry.text === notificationWaiting
-                              ? notificationWaiting
-                              : entry.text === notificationReceived
-                                ? notificationReceived
-                                : entry.text}
-                          </Text>
-                        </View>
-                      );
-                    },
-                  )}
-                  {!selectedAssignment.feedback && (
-                    <Text style={styles.feedbackEmpty}>
-                      No feedback yet. Start the conversation below.
-                    </Text>
-                  )}
-                  <AssignmentAttachments
-                    assignmentId={selectedAssignment.id}
-                    uploadedBy="ADMIN"
-                  />
-                  <TextInput
-                    multiline
-                    onChangeText={setFeedbackDraft}
-                    placeholder="Write feedback as admin..."
-                    placeholderTextColor="#999999"
-                    style={[styles.input, styles.feedbackInput]}
-                    value={feedbackDraft}
-                  />
-                  <Pressable
-                    accessibilityRole="button"
-                    disabled={feedbackSaving || !feedbackDraft.trim()}
-                    onPress={saveFeedback}
-                    style={[
-                      styles.saveButton,
-                      (feedbackSaving || !feedbackDraft.trim()) &&
-                        styles.disabledButton,
-                    ]}
-                  >
-                    <Text style={styles.saveText}>
-                      {feedbackSaving ? "SAVING..." : "ADD FEEDBACK"}
-                    </Text>
-                    <Ionicons name="send" size={17} color="#FFFFFF" />
-                  </Pressable>
+                          <Ionicons
+                            name="checkmark"
+                            size={18}
+                            color="#FFFFFF"
+                          />
+                        </Pressable>
+                      </>
+                    ) : (
+                      <Text style={styles.feedbackDescription}>
+                        {selectedAssignment.description}
+                      </Text>
+                    )}
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Send notification"
+                      disabled={
+                        notificationSaving || selectedAssignment.important === 1
+                      }
+                      onPress={sendNotification}
+                      style={[
+                        styles.notifyButton,
+                        (notificationSaving ||
+                          selectedAssignment.important === 1) &&
+                          styles.disabledButton,
+                      ]}
+                    >
+                      <Ionicons
+                        name="notifications-outline"
+                        size={17}
+                        color="#FFFFFF"
+                      />
+                      <Text style={styles.saveText}>
+                        {selectedAssignment.important === 1
+                          ? "NOTIFICATION SENT"
+                          : notificationSaving
+                            ? "SENDING..."
+                            : "NOTIFY"}
+                      </Text>
+                    </Pressable>
+                    <Text style={styles.feedbackSectionTitle}>FEEDBACK</Text>
+                    {parseFeedback(selectedAssignment.feedback).map(
+                      (entry, index) => {
+                        const isNotification =
+                          entry.speaker.toUpperCase() === "NOTIFICATION";
+                        return (
+                          <View
+                            key={`${entry.speaker}-${index}`}
+                            style={[
+                              styles.feedbackMessage,
+                              entry.speaker.toUpperCase() === "ADMIN" &&
+                                styles.adminMessage,
+                              isNotification && styles.notificationMessage,
+                            ]}
+                          >
+                            <Text style={styles.feedbackSpeaker}>
+                              {entry.speaker.toUpperCase()}
+                            </Text>
+                            <Text style={styles.feedbackMessageText}>
+                              {entry.text === notificationWaiting
+                                ? notificationWaiting
+                                : entry.text === notificationReceived
+                                  ? notificationReceived
+                                  : entry.text}
+                            </Text>
+                          </View>
+                        );
+                      },
+                    )}
+                    {!selectedAssignment.feedback && (
+                      <Text style={styles.feedbackEmpty}>
+                        No feedback yet. Start the conversation below.
+                      </Text>
+                    )}
+                    <AssignmentAttachments
+                      assignmentId={selectedAssignment.id}
+                      uploadedBy="ADMIN"
+                    />
+                    <TextInput
+                      multiline
+                      onChangeText={setFeedbackDraft}
+                      placeholder="Write feedback as admin..."
+                      placeholderTextColor="#999999"
+                      style={[styles.input, styles.feedbackInput]}
+                      value={feedbackDraft}
+                    />
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={feedbackSaving || !feedbackDraft.trim()}
+                      onPress={saveFeedback}
+                      style={[
+                        styles.saveButton,
+                        (feedbackSaving || !feedbackDraft.trim()) &&
+                          styles.disabledButton,
+                      ]}
+                    >
+                      <Text style={styles.saveText}>
+                        {feedbackSaving ? "SAVING..." : "ADD FEEDBACK"}
+                      </Text>
+                      <Ionicons name="send" size={17} color="#FFFFFF" />
+                    </Pressable>
+                  </KeyboardAwareScrollView>
                 </ScrollView>
               </>
             )}
@@ -1202,6 +1211,12 @@ const styles = mergeStyleSheets(
       paddingBottom: 48,
       paddingHorizontal: 32,
       paddingTop: 18,
+    },
+    container: {
+      flex: 1,
+      backgroundColor: "#FFFFFF",
+
+      fontFamily: "Sora",
     },
     header: {
       alignItems: "center",
