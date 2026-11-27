@@ -108,6 +108,15 @@ export async function createUser(user: database.UserInput): Promise<database.Use
   });
 }
 
+export async function updateUserAccount(
+  userId: number,
+  account: database.UserProfileInput & { password?: string },
+): Promise<database.UserRecord | null> {
+  const { password, ...profile } = account;
+  const hashedPassword = password ? await hashPassword(password) : undefined;
+  return database.users.updateProfile(userId, profile, hashedPassword);
+}
+
 export async function authenticateUser(
   email: string,
   password: string,
@@ -124,10 +133,29 @@ export async function authenticateUser(
   return publicUser;
 }
 
+export async function changeUserPassword(
+  userId: number,
+  currentPassword: string,
+  newPassword: string,
+): Promise<boolean> {
+  const storedPassword = await database.users.getPasswordById(userId);
+  if (
+    !storedPassword ||
+    !(await verifyPassword(currentPassword, storedPassword))
+  ) {
+    return false;
+  }
+
+  const hashedPassword = await hashPassword(newPassword);
+  return database.users.updatePassword(userId, hashedPassword);
+}
+
 export default {
   hashPassword,
   parseStoredPassword,
   verifyPassword,
   createUser,
+  updateUserAccount,
   authenticateUser,
+  changeUserPassword,
 };

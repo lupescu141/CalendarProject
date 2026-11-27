@@ -2,7 +2,9 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,24 +14,29 @@ import {
   View,
   type ScrollViewInstance,
 } from "react-native";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { AssignmentAttachments } from "../../components/assignment-attachments";
 import { SignOutPrompt } from "../../components/sign-out-prompt";
 import { useSession } from "../../ctx";
 import {
   acknowledgeAssignmentNotification,
   createAssignment,
+  createBroadcastAssignment,
+  createManagedUser,
   listAssignments,
   listUsers,
   notifyAssignment,
   updateAssignmentDetails,
   updateAssignmentFeedback,
   updateAssignmentStatus,
+  updateManagedUser,
+  updateUserAdminStatus,
+  type AccountProfileInput,
   type AssignmentRecord,
+  type NewAccountInput,
   type UserRecord,
 } from "../../lib/adminApi";
 import { mergeStyleSheets } from "../../lib/mergeStyleSheets";
-import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
-
 const today = new Date();
 const defaultDueDate = new Date(
   today.getFullYear(),
@@ -44,6 +51,29 @@ const statusColors = ["#E8E8E8", "#777777", "#ED1C24", "#3D8B5C"];
 const statusTextColors = ["#333333", "#FFFFFF", "#FFFFFF", "#FFFFFF"];
 
 type FeedbackMessage = { speaker: string; text: string };
+type AccountPanel = "list" | "actions" | "edit" | "create" | "confirm-admin";
+type AccountDraft = {
+  firstname: string;
+  surname: string;
+  username: string;
+  email: string;
+  facility: string;
+  password: string;
+  repeatedPassword: string;
+  admin: boolean;
+};
+
+const emptyAccountDraft: AccountDraft = {
+  firstname: "",
+  surname: "",
+  username: "",
+  email: "",
+  facility: "",
+  password: "",
+  repeatedPassword: "",
+  admin: false,
+};
+
 const notificationWaiting = "Notification waiting for response";
 const notificationReceived = "Notification received";
 
@@ -76,10 +106,21 @@ function formatCreatedDate(value: string) {
 
 export default function Admin() {
   const router = useRouter();
-  const { currentUser, signOut } = useSession();
+  const { currentUser, signOut, updateCurrentUser } = useSession();
   const { width: windowWidth } = useWindowDimensions();
   const [users, setUsers] = useState<UserRecord[]>([]);
   const [selectedUser, setSelectedUser] = useState<UserRecord | null>(null);
+  const [broadcastOpen, setBroadcastOpen] = useState(false);
+  const [accountPanel, setAccountPanel] = useState<AccountPanel | null>(null);
+  const [accountTarget, setAccountTarget] = useState<UserRecord | null>(null);
+  const [accountSearch, setAccountSearch] = useState("");
+  const [accountDraft, setAccountDraft] =
+    useState<AccountDraft>(emptyAccountDraft);
+  const [accountAuthorizationPassword, setAccountAuthorizationPassword] =
+    useState("");
+  const [accountSaving, setAccountSaving] = useState(false);
+  const [accountError, setAccountError] = useState("");
+  const [accountNotice, setAccountNotice] = useState("");
   const [assignmentName, setAssignmentName] = useState("");
   const [description, setDescription] = useState("");
   const [dueDate, setDueDate] = useState(defaultDueDate);
@@ -118,7 +159,7 @@ export default function Admin() {
     let mounted = true;
     listUsers()
       .then((records) => {
-        if (mounted) setUsers(records.filter((user) => !user.admin));
+        if (mounted) setUsers(records);
       })
       .catch(() => {
         if (mounted) {
@@ -184,11 +225,231 @@ export default function Admin() {
   }, [expandedUser, router]);
 
   function openAssignment(user: UserRecord) {
+    setBroadcastOpen(false);
     setSelectedUser(user);
     setAssignmentName("");
     setDescription("");
     setDueDate(defaultDueDate);
     setMessage("");
+  }
+
+  function openBroadcastAssignment() {
+    setSelectedUser(null);
+    setAssignmentName("");
+    setDescription("");
+    setDueDate(defaultDueDate);
+    setMessage("");
+    setBroadcastOpen(true);
+  }
+
+  function closeAssignmentForm() {
+    setSelectedUser(null);
+    setBroadcastOpen(false);
+  }
+
+  function openManageAccounts() {
+    setAccountPanel("list");
+    setAccountTarget(null);
+    setAccountSearch("");
+    setAccountAuthorizationPassword("");
+    setAccountError("");
+    setAccountNotice("");
+  }
+
+  function closeManageAccounts() {
+    if (accountSaving) return;
+    setAccountPanel(null);
+    setAccountTarget(null);
+    setAccountAuthorizationPassword("");
+    setAccountError("");
+  }
+
+  function openAccountActions(user: UserRecord) {
+    setAccountTarget(user);
+    setAccountAuthorizationPassword("");
+    setAccountError("");
+    setAccountPanel("actions");
+  }
+
+  function editAccount() {
+    if (!accountTarget) return;
+    setAccountDraft({
+      firstname: accountTarget.firstname,
+      surname: accountTarget.surname,
+      username: accountTarget.username,
+      email: accountTarget.email,
+      facility: accountTarget.facility,
+      password: "",
+      repeatedPassword: "",
+      admin: accountTarget.admin,
+    });
+    setAccountAuthorizationPassword("");
+    setAccountError("");
+    setAccountPanel("edit");
+  }
+
+  function createAccount() {
+    setAccountTarget(null);
+    setAccountDraft(emptyAccountDraft);
+    setAccountAuthorizationPassword("");
+    setAccountError("");
+    setAccountPanel("create");
+  }
+
+  function updateAccountDraft<Key extends keyof AccountDraft>(
+    key: Key,
+    value: AccountDraft[Key],
+  ) {
+    setAccountDraft((draft) => ({ ...draft, [key]: value }));
+  }
+
+  function goBackToAccountList() {
+    if (accountPanel === "confirm-admin") {
+      setAccountPanel("actions");
+    } else {
+      setAccountPanel("list");
+      setAccountTarget(null);
+    }
+    setAccountAuthorizationPassword("");
+    setAccountError("");
+  }
+
+  function replaceManagedUser(updatedUser: UserRecord) {
+    setUsers((current) =>
+      current.map((user) => (user.id === updatedUser.id ? updatedUser : user)),
+    );
+    setExpandedUser((current) =>
+      current?.id === updatedUser.id ? updatedUser : current,
+    );
+    if (currentUser?.id === updatedUser.id) updateCurrentUser(updatedUser);
+  }
+
+  async function saveManagedAccount() {
+    if (!currentUser) return;
+    const firstname = accountDraft.firstname.trim();
+    const surname = accountDraft.surname.trim();
+    const username = accountDraft.username.trim();
+    const email = accountDraft.email.trim();
+    const facility = accountDraft.facility.trim();
+    const isCreating = accountPanel === "create";
+
+    if (!firstname || !surname || !username || !email || !facility) {
+      setAccountError("Complete all required account fields.");
+      return;
+    }
+    if (!/^\S+@\S+\.\S+$/.test(email)) {
+      setAccountError("Enter a valid email address.");
+      return;
+    }
+    if (isCreating && !accountDraft.password) {
+      setAccountError("A password is required for a new account.");
+      return;
+    }
+    if (!accountAuthorizationPassword) {
+      setAccountError("Enter your admin password to confirm this change.");
+      return;
+    }
+    if (
+      accountDraft.password &&
+      accountDraft.password !== accountDraft.repeatedPassword
+    ) {
+      setAccountError("The passwords do not match.");
+      return;
+    }
+
+    const profile: AccountProfileInput = {
+      firstname,
+      surname,
+      username,
+      email,
+      facility,
+      ...(accountDraft.password ? { password: accountDraft.password } : {}),
+    };
+
+    setAccountSaving(true);
+    setAccountError("");
+    try {
+      let updatedUser: UserRecord;
+      if (isCreating) {
+        const newAccount: NewAccountInput = {
+          firstname,
+          surname,
+          username,
+          email,
+          facility,
+          password: accountDraft.password,
+          admin: accountDraft.admin,
+        };
+        updatedUser = await createManagedUser(
+          currentUser.id,
+          accountAuthorizationPassword,
+          newAccount,
+        );
+        setUsers((current) => [updatedUser, ...current]);
+        setAccountNotice("Account created.");
+      } else if (accountPanel === "edit" && accountTarget) {
+        updatedUser = await updateManagedUser(
+          accountTarget.id,
+          currentUser.id,
+          accountAuthorizationPassword,
+          profile,
+        );
+        replaceManagedUser(updatedUser);
+        setAccountNotice("Account updated.");
+      } else {
+        return;
+      }
+
+      setAccountTarget(null);
+      setAccountAuthorizationPassword("");
+      setAccountPanel("list");
+    } catch (error) {
+      setAccountError(
+        error instanceof Error ? error.message : "Account could not be saved.",
+      );
+    } finally {
+      setAccountSaving(false);
+    }
+  }
+
+  async function confirmAdminPrivilegeChange() {
+    if (!currentUser || !accountTarget) return;
+    if (accountTarget.id === currentUser.id && accountTarget.admin) {
+      setAccountError("You cannot remove your own admin privileges.");
+      return;
+    }
+    if (!accountAuthorizationPassword) {
+      setAccountError("Enter your admin password to confirm this change.");
+      return;
+    }
+
+    setAccountSaving(true);
+    setAccountError("");
+    try {
+      const updatedUser = await updateUserAdminStatus(
+        accountTarget.id,
+        currentUser.id,
+        accountAuthorizationPassword,
+        !accountTarget.admin,
+      );
+      replaceManagedUser(updatedUser);
+      setAccountNotice(
+        `${updatedUser.firstname} ${updatedUser.surname} ${
+          updatedUser.admin ? "now has" : "no longer has"
+        } admin privileges.`,
+      );
+      setAccountTarget(null);
+      setAccountAuthorizationPassword("");
+      setAccountPanel("list");
+    } catch (error) {
+      setAccountError(
+        error instanceof Error
+          ? error.message
+          : "Admin privileges could not be updated.",
+      );
+    } finally {
+      setAccountSaving(false);
+    }
   }
 
   async function toggleUserAssignments(user: UserRecord) {
@@ -313,7 +574,7 @@ export default function Admin() {
 
   async function saveAssignment() {
     if (
-      !selectedUser ||
+      (!selectedUser && !broadcastOpen) ||
       !assignmentName.trim() ||
       !description.trim() ||
       !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)
@@ -325,18 +586,31 @@ export default function Admin() {
     setSaving(true);
     setMessage("");
     try {
-      await createAssignment({
-        assigned_to_user_id: selectedUser.id,
-        description: description.trim(),
-        end_date: `${dueDate} 23:59:59`,
-        facility: selectedUser.facility,
-        name: assignmentName.trim(),
-      });
-      setSelectedUser(null);
-      setMessage(`Assignment sent to ${selectedUser.firstname}.`);
-    } catch {
+      if (broadcastOpen) {
+        const result = await createBroadcastAssignment({
+          description: description.trim(),
+          end_date: `${dueDate} 23:59:59`,
+          name: assignmentName.trim(),
+        });
+        closeAssignmentForm();
+        setMessage(`Assignment broadcast to ${result.count} users.`);
+      } else if (selectedUser) {
+        await createAssignment({
+          assigned_to_user_id: selectedUser.id,
+          description: description.trim(),
+          end_date: `${dueDate} 23:59:59`,
+          facility: selectedUser.facility,
+          name: assignmentName.trim(),
+        });
+        const recipient = selectedUser.firstname;
+        closeAssignmentForm();
+        setMessage(`Assignment sent to ${recipient}.`);
+      }
+    } catch (error) {
       setMessage(
-        "Assignment could not be sent. Check the database connection.",
+        error instanceof Error
+          ? error.message
+          : "Assignment could not be sent. Check the database connection.",
       );
     } finally {
       setSaving(false);
@@ -344,6 +618,17 @@ export default function Admin() {
   }
 
   const facilities = new Set(users.map((user) => user.facility)).size;
+  const filteredManagedUsers = users
+    .filter((user) =>
+      `${user.firstname} ${user.surname} ${user.username} ${user.email} ${user.facility}`
+        .toLowerCase()
+        .includes(accountSearch.trim().toLowerCase()),
+    )
+    .sort((left, right) =>
+      `${left.firstname} ${left.surname}`.localeCompare(
+        `${right.firstname} ${right.surname}`,
+      ),
+    );
   const filteredUsers = users
     .filter((user) =>
       `${user.firstname} ${user.surname} ${user.email} ${user.facility}`
@@ -417,7 +702,8 @@ export default function Admin() {
   ]);
 
   return currentUser?.admin ? (
-    <ScrollView
+    <KeyboardAwareScrollView
+      bottomOffset={75}
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}
     >
@@ -455,9 +741,29 @@ export default function Admin() {
             Manage dealership work, track progress, and keep every team moving.
           </Text>
         </View>
-        <View style={styles.liveBadge}>
-          <View style={styles.liveDot} />
-          <Text style={styles.liveText}>LIVE OVERVIEW</Text>
+        <View style={styles.introActions}>
+          <Pressable
+            accessibilityLabel="Manage accounts"
+            accessibilityRole="button"
+            onPress={openManageAccounts}
+            style={styles.manageAccountsButton}
+          >
+            <Ionicons name="people-outline" size={16} color="#FFFFFF" />
+            <Text style={styles.manageAccountsButtonText}>MANAGE ACCOUNTS</Text>
+          </Pressable>
+          <Pressable
+            accessibilityLabel="Broadcast assignment to all users"
+            accessibilityRole="button"
+            onPress={openBroadcastAssignment}
+            style={styles.broadcastButton}
+          >
+            <Ionicons name="megaphone-outline" size={16} color="#FFFFFF" />
+            <Text style={styles.broadcastButtonText}>BROADCAST</Text>
+          </Pressable>
+          <View style={styles.liveBadge}>
+            <View style={styles.liveDot} />
+            <Text style={styles.liveText}>LIVE OVERVIEW</Text>
+          </View>
         </View>
       </View>
 
@@ -541,7 +847,7 @@ export default function Admin() {
       </View>
       {loading && <Text style={styles.emptyText}>Loading users...</Text>}
       {!loading && !loadError && users.length === 0 && (
-        <Text style={styles.emptyText}>No non-admin users found.</Text>
+        <Text style={styles.emptyText}>No users found.</Text>
       )}
       {!loading && users.length > 0 && filteredUsers.length === 0 && (
         <Text style={styles.emptyText}>No team members match that search.</Text>
@@ -575,6 +881,9 @@ export default function Admin() {
                 <Text style={styles.userName}>{user.facility}</Text>
                 <Text style={styles.userMeta}>
                   {user.firstname} {user.surname} · {user.email}
+                  {Boolean(user.admin) ? (
+                    <Text style={styles.adminBadge}> ADMIN</Text>
+                  ) : null}
                 </Text>
               </Pressable>
               <Pressable
@@ -741,7 +1050,9 @@ export default function Admin() {
                             </Text>
                             <View
                               onLayout={({ nativeEvent }) =>
-                                setTimelineMonthWidth(nativeEvent.layout.width)
+                                setTimelineMonthWidth(
+                                  nativeEvent.layout.width,
+                                )
                               }
                               style={styles.timelineMonthHeader}
                             >
@@ -940,64 +1251,474 @@ export default function Admin() {
       {!!message && <Text style={styles.message}>{message}</Text>}
 
       <Modal
-        animationType="slide"
+        animationType="fade"
         transparent
-        visible={selectedUser !== null}
-        onRequestClose={() => setSelectedUser(null)}
+        visible={accountPanel !== null}
+        onRequestClose={closeManageAccounts}
       >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <View style={styles.modalHeader}>
-              <View>
-                <Text style={styles.modalKicker}>NEW ASSIGNMENT</Text>
-                <Text style={styles.modalTitle}>
-                  {selectedUser?.firstname} {selectedUser?.surname}
-                </Text>
-              </View>
+        <View style={styles.accountModalBackdrop}>
+          <View style={styles.accountModalCard}>
+            <View style={styles.accountModalHeader}>
+              {accountPanel !== "list" && (
+                <Pressable
+                  accessibilityLabel="Back to account list"
+                  accessibilityRole="button"
+                  disabled={accountSaving}
+                  onPress={goBackToAccountList}
+                  style={styles.accountBackButton}
+                >
+                  <Ionicons name="arrow-back" size={19} color="#444444" />
+                </Pressable>
+              )}
+              <Text style={styles.accountModalTitle}>
+                {accountPanel === "list"
+                  ? "Manage Accounts"
+                  : accountPanel === "actions"
+                    ? "Account Actions"
+                    : accountPanel === "edit"
+                      ? "Edit Account"
+                      : accountPanel === "create"
+                        ? "Add New Account"
+                        : "Confirm Admin Change"}
+              </Text>
               <Pressable
-                accessibilityLabel="Close assignment form"
+                accessibilityLabel="Close account manager"
                 accessibilityRole="button"
-                onPress={() => setSelectedUser(null)}
+                disabled={accountSaving}
+                onPress={closeManageAccounts}
               >
-                <Ionicons name="close" size={22} color="#444444" />
+                <Ionicons name="close" size={22} color="#555555" />
               </Pressable>
             </View>
-            <TextInput
-              onChangeText={setAssignmentName}
-              placeholder="Assignment name"
-              placeholderTextColor="#999999"
-              style={styles.input}
-              value={assignmentName}
-            />
-            <TextInput
-              multiline
-              onChangeText={setDescription}
-              placeholder="What needs to be done?"
-              placeholderTextColor="#999999"
-              style={[styles.input, styles.descriptionInput]}
-              value={description}
-            />
-            <Text style={styles.inputLabel}>DUE DATE</Text>
-            <TextInput
-              onChangeText={setDueDate}
-              placeholder="YYYY-MM-DD"
-              placeholderTextColor="#999999"
-              style={styles.input}
-              value={dueDate}
-            />
-            <Pressable
-              accessibilityRole="button"
-              disabled={saving}
-              onPress={saveAssignment}
-              style={[styles.saveButton, saving && styles.disabledButton]}
-            >
-              <Text style={styles.saveText}>
-                {saving ? "SENDING..." : "SEND ASSIGNMENT"}
-              </Text>
-              <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
-            </Pressable>
+
+            {accountPanel === "list" && (
+              <KeyboardAwareScrollView
+                bottomOffset={45}
+                keyboardShouldPersistTaps="handled"
+                style={styles.accountList}
+              >
+                {!!accountNotice && (
+                  <Text style={styles.accountNotice}>{accountNotice}</Text>
+                )}
+                <View style={styles.accountSearchBox}>
+                  <Ionicons name="search-outline" size={17} color="#888888" />
+                  <TextInput
+                    accessibilityLabel="Search accounts"
+                    onChangeText={setAccountSearch}
+                    placeholder="Search name, username, email, or facility"
+                    placeholderTextColor="#888888"
+                    style={styles.accountSearchInput}
+                    value={accountSearch}
+                  />
+                </View>
+                {filteredManagedUsers.map((user) => (
+                  <View key={user.id} style={styles.accountListRow}>
+                    <View style={styles.accountListDetails}>
+                      <Text style={styles.accountListName}>
+                        {user.firstname} {user.surname}
+                      </Text>
+                      <Text style={styles.accountListMeta}>
+                        {user.email}
+                        {Boolean(user.admin) ? (
+                          <Text style={styles.adminBadge}> ADMIN</Text>
+                        ) : null}
+                      </Text>
+                      <Text style={styles.accountListSub}>
+                        @{user.username} · {user.facility}
+                      </Text>
+                    </View>
+                    <Pressable
+                      accessibilityLabel={`Actions for ${user.firstname} ${user.surname}`}
+                      accessibilityRole="button"
+                      onPress={() => openAccountActions(user)}
+                      style={styles.accountMenuButton}
+                    >
+                      <Ionicons
+                        name="ellipsis-vertical"
+                        size={18}
+                        color="#555555"
+                      />
+                    </Pressable>
+                  </View>
+                ))}
+                {filteredManagedUsers.length === 0 && (
+                  <Text style={styles.accountEmptyText}>
+                    {users.length === 0
+                      ? "There are no accounts yet."
+                      : "No accounts match your search."}
+                  </Text>
+                )}
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={createAccount}
+                  style={styles.addAccountButton}
+                >
+                  <Ionicons name="add" size={19} color="#FFFFFF" />
+                  <Text style={styles.addAccountButtonText}>
+                    ADD NEW ACCOUNT
+                  </Text>
+                </Pressable>
+              </KeyboardAwareScrollView>
+            )}
+
+            {accountPanel === "actions" && accountTarget && (
+              <View style={styles.accountActionContent}>
+                <Text style={styles.accountActionName}>
+                  {accountTarget.firstname} {accountTarget.surname}
+                </Text>
+                <Text style={styles.accountActionMeta}>
+                  {accountTarget.email} · @{accountTarget.username}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={editAccount}
+                  style={styles.accountActionButton}
+                >
+                  <Ionicons name="create-outline" size={18} color="#333333" />
+                  <Text style={styles.accountActionButtonText}>
+                    EDIT ACCOUNT DETAILS
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="checkbox"
+                  accessibilityState={{
+                    checked: Boolean(accountTarget.admin),
+                    disabled:
+                      accountTarget.id === currentUser?.id &&
+                      Boolean(accountTarget.admin),
+                  }}
+                  disabled={
+                    accountTarget.id === currentUser?.id &&
+                    Boolean(accountTarget.admin)
+                  }
+                  onPress={() => {
+                    setAccountError("");
+                    setAccountPanel("confirm-admin");
+                  }}
+                  style={[
+                    styles.adminCheckboxRow,
+                    accountTarget.id === currentUser?.id &&
+                      Boolean(accountTarget.admin) &&
+                      styles.accountDisabledAction,
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.adminCheckbox,
+                      Boolean(accountTarget.admin) &&
+                        styles.adminCheckboxSelected,
+                    ]}
+                  >
+                    {Boolean(accountTarget.admin) ? (
+                      <Ionicons name="checkmark" size={15} color="#FFFFFF" />
+                    ) : null}
+                  </View>
+                  <View style={styles.adminCheckboxCopy}>
+                    <Text style={styles.accountActionButtonText}>
+                      Admin privileges
+                    </Text>
+                    {(
+                      accountTarget.id === currentUser?.id &&
+                      Boolean(accountTarget.admin)
+                    ) ? (
+                      <Text style={styles.accountSelfAdminNote}>
+                        Your own admin privileges cannot be removed.
+                      </Text>
+                    ) : null}
+                  </View>
+                </Pressable>
+                {!!accountError && (
+                  <Text style={styles.accountError}>{accountError}</Text>
+                )}
+              </View>
+            )}
+
+            {(accountPanel === "edit" || accountPanel === "create") && (
+              <KeyboardAwareScrollView
+                bottomOffset={55}
+                keyboardShouldPersistTaps="handled"
+                style={styles.accountFormScroll}
+              >
+                <Text style={styles.accountFieldLabel}>FIRST NAME *</Text>
+                <TextInput
+                  onChangeText={(value) =>
+                    updateAccountDraft("firstname", value)
+                  }
+                  placeholder="First name"
+                  placeholderTextColor="#888888"
+                  style={styles.accountField}
+                  value={accountDraft.firstname}
+                />
+                <Text style={styles.accountFieldLabel}>SURNAME *</Text>
+                <TextInput
+                  onChangeText={(value) => updateAccountDraft("surname", value)}
+                  placeholder="Surname"
+                  placeholderTextColor="#888888"
+                  style={styles.accountField}
+                  value={accountDraft.surname}
+                />
+                <Text style={styles.accountFieldLabel}>USERNAME *</Text>
+                <TextInput
+                  autoCapitalize="none"
+                  onChangeText={(value) => updateAccountDraft("username", value)}
+                  placeholder="Username"
+                  placeholderTextColor="#888888"
+                  style={styles.accountField}
+                  value={accountDraft.username}
+                />
+                <Text style={styles.accountFieldLabel}>EMAIL *</Text>
+                <TextInput
+                  autoCapitalize="none"
+                  keyboardType="email-address"
+                  onChangeText={(value) => updateAccountDraft("email", value)}
+                  placeholder="name@example.com"
+                  placeholderTextColor="#888888"
+                  style={styles.accountField}
+                  value={accountDraft.email}
+                />
+                <Text style={styles.accountFieldLabel}>FACILITY *</Text>
+                <TextInput
+                  onChangeText={(value) => updateAccountDraft("facility", value)}
+                  placeholder="Facility"
+                  placeholderTextColor="#888888"
+                  style={styles.accountField}
+                  value={accountDraft.facility}
+                />
+                <Text style={styles.accountFieldLabel}>
+                  {accountPanel === "create"
+                    ? "PASSWORD *"
+                    : "NEW PASSWORD (OPTIONAL)"}
+                </Text>
+                <TextInput
+                  autoCapitalize="none"
+                  onChangeText={(value) => updateAccountDraft("password", value)}
+                  placeholder={
+                    accountPanel === "create"
+                      ? "Password"
+                      : "Leave blank to keep current password"
+                  }
+                  placeholderTextColor="#888888"
+                  secureTextEntry
+                  style={styles.accountField}
+                  value={accountDraft.password}
+                />
+                <Text style={styles.accountFieldLabel}>
+                  {accountPanel === "create"
+                    ? "REPEAT PASSWORD *"
+                    : "REPEAT NEW PASSWORD"}
+                </Text>
+                <TextInput
+                  autoCapitalize="none"
+                  onChangeText={(value) =>
+                    updateAccountDraft("repeatedPassword", value)
+                  }
+                  placeholder="Repeat password"
+                  placeholderTextColor="#888888"
+                  secureTextEntry
+                  style={styles.accountField}
+                  value={accountDraft.repeatedPassword}
+                />
+                <Text style={styles.accountFieldLabel}>
+                  YOUR ADMIN PASSWORD *
+                </Text>
+                <TextInput
+                  autoCapitalize="none"
+                  onChangeText={setAccountAuthorizationPassword}
+                  placeholder="Confirm your admin password"
+                  placeholderTextColor="#888888"
+                  secureTextEntry
+                  style={styles.accountField}
+                  value={accountAuthorizationPassword}
+                />
+                {accountPanel === "create" && (
+                  <Pressable
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: accountDraft.admin }}
+                    onPress={() =>
+                      updateAccountDraft("admin", !accountDraft.admin)
+                    }
+                    style={styles.adminCheckboxRow}
+                  >
+                    <View
+                      style={[
+                        styles.adminCheckbox,
+                        Boolean(accountDraft.admin) &&
+                          styles.adminCheckboxSelected,
+                      ]}
+                    >
+                      {Boolean(accountDraft.admin) ? (
+                        <Ionicons
+                          name="checkmark"
+                          size={15}
+                          color="#FFFFFF"
+                        />
+                      ) : null}
+                    </View>
+                    <Text style={styles.accountActionButtonText}>
+                      Admin privileges
+                    </Text>
+                  </Pressable>
+                )}
+                {!!accountError && (
+                  <Text style={styles.accountError}>{accountError}</Text>
+                )}
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={accountSaving}
+                  onPress={() => void saveManagedAccount()}
+                  style={[
+                    styles.accountPrimaryButton,
+                    accountSaving && styles.disabledButton,
+                  ]}
+                >
+                  <Text style={styles.accountPrimaryButtonText}>
+                    {accountSaving
+                      ? "SAVING..."
+                      : accountPanel === "create"
+                        ? "CREATE ACCOUNT"
+                        : "SAVE ACCOUNT"}
+                  </Text>
+                </Pressable>
+              </KeyboardAwareScrollView>
+            )}
+
+            {accountPanel === "confirm-admin" && accountTarget && (
+              <KeyboardAwareScrollView
+                bottomOffset={55}
+                contentContainerStyle={styles.accountConfirmContent}
+                keyboardShouldPersistTaps="handled"
+                style={styles.accountFormScroll}
+              >
+                <Text style={styles.accountConfirmMessage}>
+                  Are you sure you want to{" "}
+                  {accountTarget.admin ? "remove" : "give"} admin privileges
+                  {accountTarget.admin ? " from " : " to "}
+                  {accountTarget.firstname} {accountTarget.surname}?
+                </Text>
+                <Text style={styles.accountFieldLabel}>
+                  YOUR ADMIN PASSWORD *
+                </Text>
+                <TextInput
+                  autoCapitalize="none"
+                  onChangeText={setAccountAuthorizationPassword}
+                  placeholder="Confirm your admin password"
+                  placeholderTextColor="#888888"
+                  secureTextEntry
+                  style={styles.accountField}
+                  value={accountAuthorizationPassword}
+                />
+                {!!accountError && (
+                  <Text style={styles.accountError}>{accountError}</Text>
+                )}
+                <View style={styles.accountConfirmActions}>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={accountSaving}
+                    onPress={goBackToAccountList}
+                    style={styles.accountCancelButton}
+                  >
+                    <Text style={styles.accountCancelButtonText}>CANCEL</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={accountSaving}
+                    onPress={() => void confirmAdminPrivilegeChange()}
+                    style={[
+                      styles.accountPrimaryButton,
+                      accountSaving && styles.disabledButton,
+                    ]}
+                  >
+                    <Text style={styles.accountPrimaryButtonText}>
+                      {accountSaving
+                        ? "SAVING..."
+                        : accountTarget.admin
+                          ? "REMOVE ADMIN"
+                          : "GRANT ADMIN"}
+                    </Text>
+                  </Pressable>
+                </View>
+              </KeyboardAwareScrollView>
+            )}
           </View>
         </View>
+      </Modal>
+
+      <Modal
+        animationType="slide"
+        transparent
+        visible={selectedUser !== null || broadcastOpen}
+        onRequestClose={closeAssignmentForm}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.keyboardModalFrame}
+        >
+          <View style={styles.modalBackdrop}>
+            <View style={styles.modalCard}>
+              <View style={styles.modalHeader}>
+                <View>
+                  <Text style={styles.modalKicker}>NEW ASSIGNMENT</Text>
+                  <Text style={styles.modalTitle}>
+                    {broadcastOpen
+                      ? "ALL USERS"
+                      : `${selectedUser?.firstname} ${selectedUser?.surname}`}
+                  </Text>
+                </View>
+                <Pressable
+                  accessibilityLabel="Close assignment form"
+                  accessibilityRole="button"
+                  onPress={closeAssignmentForm}
+                >
+                  <Ionicons name="close" size={22} color="#444444" />
+                </Pressable>
+              </View>
+              <KeyboardAwareScrollView
+                bottomOffset={0}
+                keyboardShouldPersistTaps="handled"
+                style={styles.assignmentFormScroll}
+              >
+                <TextInput
+                  onChangeText={setAssignmentName}
+                  placeholder="Assignment name"
+                  placeholderTextColor="#999999"
+                  style={styles.input}
+                  value={assignmentName}
+                />
+                <TextInput
+                  multiline
+                  onChangeText={setDescription}
+                  placeholder="What needs to be done?"
+                  placeholderTextColor="#999999"
+                  style={[styles.input, styles.descriptionInput]}
+                  value={description}
+                />
+                <Text style={styles.inputLabel}>DUE DATE</Text>
+                <TextInput
+                  onChangeText={setDueDate}
+                  placeholder="YYYY-MM-DD"
+                  placeholderTextColor="#999999"
+                  style={styles.input}
+                  value={dueDate}
+                />
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={saving}
+                  onPress={saveAssignment}
+                  style={[styles.saveButton, saving && styles.disabledButton]}
+                >
+                  <Text style={styles.saveText}>
+                    {saving
+                      ? "SENDING..."
+                      : broadcastOpen
+                        ? "SEND TO ALL USERS"
+                        : "SEND ASSIGNMENT"}
+                  </Text>
+                  <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
+                </Pressable>
+              </KeyboardAwareScrollView>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       <Modal
@@ -1040,151 +1761,142 @@ export default function Admin() {
                     </Pressable>
                   </View>
                 </View>
-                <ScrollView
+                <KeyboardAwareScrollView
+                  bottomOffset={65}
                   contentContainerStyle={styles.feedbackContent}
                   keyboardShouldPersistTaps="handled"
                   showsVerticalScrollIndicator={false}
                 >
-                  <KeyboardAwareScrollView
-                    bottomOffset={95}
-                    contentContainerStyle={styles.container}
-                  >
-                    <Text style={styles.feedbackLabel}>
-                      CREATED{" "}
-                      {formatCreatedDate(selectedAssignment.date_created)}
+                  <Text style={styles.feedbackLabel}>
+                    CREATED {formatCreatedDate(selectedAssignment.date_created)}
+                  </Text>
+                  {editingAssignment ? (
+                    <>
+                      <TextInput
+                        multiline
+                        onChangeText={setAssignmentDescriptionDraft}
+                        placeholder="What needs to be done?"
+                        placeholderTextColor="#999999"
+                        style={[styles.input, styles.descriptionInput]}
+                        value={assignmentDescriptionDraft}
+                      />
+                      <Text style={styles.inputLabel}>DUE DATE</Text>
+                      <TextInput
+                        onChangeText={setAssignmentDueDateDraft}
+                        placeholder="YYYY-MM-DD"
+                        placeholderTextColor="#999999"
+                        style={styles.input}
+                        value={assignmentDueDateDraft}
+                      />
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={assignmentSaving}
+                        onPress={saveAssignmentDetails}
+                        style={[
+                          styles.saveButton,
+                          assignmentSaving && styles.disabledButton,
+                        ]}
+                      >
+                        <Text style={styles.saveText}>
+                          {assignmentSaving ? "SAVING..." : "SAVE CHANGES"}
+                        </Text>
+                        <Ionicons name="checkmark" size={18} color="#FFFFFF" />
+                      </Pressable>
+                    </>
+                  ) : (
+                    <Text style={styles.feedbackDescription}>
+                      {selectedAssignment.description}
                     </Text>
-                    {editingAssignment ? (
-                      <>
-                        <TextInput
-                          multiline
-                          onChangeText={setAssignmentDescriptionDraft}
-                          placeholder="What needs to be done?"
-                          placeholderTextColor="#999999"
-                          style={[styles.input, styles.descriptionInput]}
-                          value={assignmentDescriptionDraft}
-                        />
-                        <Text style={styles.inputLabel}>DUE DATE</Text>
-                        <TextInput
-                          onChangeText={setAssignmentDueDateDraft}
-                          placeholder="YYYY-MM-DD"
-                          placeholderTextColor="#999999"
-                          style={styles.input}
-                          value={assignmentDueDateDraft}
-                        />
-                        <Pressable
-                          accessibilityRole="button"
-                          disabled={assignmentSaving}
-                          onPress={saveAssignmentDetails}
+                  )}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Send notification"
+                    disabled={
+                      notificationSaving || selectedAssignment.important === 1
+                    }
+                    onPress={sendNotification}
+                    style={[
+                      styles.notifyButton,
+                      (notificationSaving ||
+                        selectedAssignment.important === 1) &&
+                        styles.disabledButton,
+                    ]}
+                  >
+                    <Ionicons
+                      name="notifications-outline"
+                      size={17}
+                      color="#FFFFFF"
+                    />
+                    <Text style={styles.saveText}>
+                      {selectedAssignment.important === 1
+                        ? "NOTIFICATION SENT"
+                        : notificationSaving
+                          ? "SENDING..."
+                          : "NOTIFY"}
+                    </Text>
+                  </Pressable>
+                  <Text style={styles.feedbackSectionTitle}>FEEDBACK</Text>
+                  {parseFeedback(selectedAssignment.feedback).map(
+                    (entry, index) => {
+                      const isNotification =
+                        entry.speaker.toUpperCase() === "NOTIFICATION";
+                      return (
+                        <View
+                          key={`${entry.speaker}-${index}`}
                           style={[
-                            styles.saveButton,
-                            assignmentSaving && styles.disabledButton,
+                            styles.feedbackMessage,
+                            entry.speaker.toUpperCase() === "ADMIN" &&
+                              styles.adminMessage,
+                            isNotification && styles.notificationMessage,
                           ]}
                         >
-                          <Text style={styles.saveText}>
-                            {assignmentSaving ? "SAVING..." : "SAVE CHANGES"}
+                          <Text style={styles.feedbackSpeaker}>
+                            {entry.speaker.toUpperCase()}
                           </Text>
-                          <Ionicons
-                            name="checkmark"
-                            size={18}
-                            color="#FFFFFF"
-                          />
-                        </Pressable>
-                      </>
-                    ) : (
-                      <Text style={styles.feedbackDescription}>
-                        {selectedAssignment.description}
-                      </Text>
-                    )}
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="Send notification"
-                      disabled={
-                        notificationSaving || selectedAssignment.important === 1
-                      }
-                      onPress={sendNotification}
-                      style={[
-                        styles.notifyButton,
-                        (notificationSaving ||
-                          selectedAssignment.important === 1) &&
-                          styles.disabledButton,
-                      ]}
-                    >
-                      <Ionicons
-                        name="notifications-outline"
-                        size={17}
-                        color="#FFFFFF"
-                      />
-                      <Text style={styles.saveText}>
-                        {selectedAssignment.important === 1
-                          ? "NOTIFICATION SENT"
-                          : notificationSaving
-                            ? "SENDING..."
-                            : "NOTIFY"}
-                      </Text>
-                    </Pressable>
-                    <Text style={styles.feedbackSectionTitle}>FEEDBACK</Text>
-                    {parseFeedback(selectedAssignment.feedback).map(
-                      (entry, index) => {
-                        const isNotification =
-                          entry.speaker.toUpperCase() === "NOTIFICATION";
-                        return (
-                          <View
-                            key={`${entry.speaker}-${index}`}
-                            style={[
-                              styles.feedbackMessage,
-                              entry.speaker.toUpperCase() === "ADMIN" &&
-                                styles.adminMessage,
-                              isNotification && styles.notificationMessage,
-                            ]}
-                          >
-                            <Text style={styles.feedbackSpeaker}>
-                              {entry.speaker.toUpperCase()}
-                            </Text>
-                            <Text style={styles.feedbackMessageText}>
-                              {entry.text === notificationWaiting
-                                ? notificationWaiting
-                                : entry.text === notificationReceived
-                                  ? notificationReceived
-                                  : entry.text}
-                            </Text>
-                          </View>
-                        );
-                      },
-                    )}
-                    {!selectedAssignment.feedback && (
-                      <Text style={styles.feedbackEmpty}>
-                        No feedback yet. Start the conversation below.
-                      </Text>
-                    )}
-                    <AssignmentAttachments
-                      assignmentId={selectedAssignment.id}
-                      uploadedBy="ADMIN"
-                    />
-                    <TextInput
-                      multiline
-                      onChangeText={setFeedbackDraft}
-                      placeholder="Write feedback as admin..."
-                      placeholderTextColor="#999999"
-                      style={[styles.input, styles.feedbackInput]}
-                      value={feedbackDraft}
-                    />
-                    <Pressable
-                      accessibilityRole="button"
-                      disabled={feedbackSaving || !feedbackDraft.trim()}
-                      onPress={saveFeedback}
-                      style={[
-                        styles.saveButton,
-                        (feedbackSaving || !feedbackDraft.trim()) &&
-                          styles.disabledButton,
-                      ]}
-                    >
-                      <Text style={styles.saveText}>
-                        {feedbackSaving ? "SAVING..." : "ADD FEEDBACK"}
-                      </Text>
-                      <Ionicons name="send" size={17} color="#FFFFFF" />
-                    </Pressable>
-                  </KeyboardAwareScrollView>
-                </ScrollView>
+                          <Text style={styles.feedbackMessageText}>
+                            {entry.text === notificationWaiting
+                              ? notificationWaiting
+                              : entry.text === notificationReceived
+                                ? notificationReceived
+                                : entry.text}
+                          </Text>
+                        </View>
+                      );
+                    },
+                  )}
+                  {!selectedAssignment.feedback && (
+                    <Text style={styles.feedbackEmpty}>
+                      No feedback yet. Start the conversation below.
+                    </Text>
+                  )}
+                  <AssignmentAttachments
+                    assignmentId={selectedAssignment.id}
+                    uploadedBy="ADMIN"
+                  />
+                  <TextInput
+                    multiline
+                    onChangeText={setFeedbackDraft}
+                    placeholder="Write feedback as admin..."
+                    placeholderTextColor="#999999"
+                    style={[styles.input, styles.feedbackInput]}
+                    value={feedbackDraft}
+                  />
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={feedbackSaving || !feedbackDraft.trim()}
+                    onPress={saveFeedback}
+                    style={[
+                      styles.saveButton,
+                      (feedbackSaving || !feedbackDraft.trim()) &&
+                        styles.disabledButton,
+                    ]}
+                  >
+                    <Text style={styles.saveText}>
+                      {feedbackSaving ? "SAVING..." : "ADD FEEDBACK"}
+                    </Text>
+                    <Ionicons name="send" size={17} color="#FFFFFF" />
+                  </Pressable>
+                </KeyboardAwareScrollView>
               </>
             )}
           </View>
@@ -1199,7 +1911,7 @@ export default function Admin() {
           router.replace("/sign-in");
         }}
       />
-    </ScrollView>
+    </KeyboardAwareScrollView>
   ) : null;
 }
 
@@ -1280,6 +1992,45 @@ const styles = mergeStyleSheets(
       flexWrap: "wrap",
       justifyContent: "space-between",
       marginBottom: 23,
+    },
+    introActions: {
+      alignItems: "center",
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 9,
+      marginTop: 12,
+    },
+    manageAccountsButton: {
+      alignItems: "center",
+      backgroundColor: "#242424",
+      borderRadius: 999,
+      flexDirection: "row",
+      gap: 7,
+      justifyContent: "center",
+      paddingHorizontal: 14,
+      paddingVertical: 9,
+    },
+    manageAccountsButtonText: {
+      color: "#FFFFFF",
+      fontSize: 10,
+      fontWeight: "900",
+      letterSpacing: 0.8,
+    },
+    broadcastButton: {
+      alignItems: "center",
+      backgroundColor: "#ED1C24",
+      borderRadius: 999,
+      flexDirection: "row",
+      gap: 7,
+      justifyContent: "center",
+      paddingHorizontal: 14,
+      paddingVertical: 9,
+    },
+    broadcastButtonText: {
+      color: "#FFFFFF",
+      fontSize: 10,
+      fontWeight: "900",
+      letterSpacing: 0.8,
     },
     kicker: {
       color: "#9C9C9C",
@@ -1458,6 +2209,7 @@ const styles = mergeStyleSheets(
     userDetails: { flex: 1, minWidth: 130 },
     userName: { color: "#FFFFFF", fontSize: 14, fontWeight: "700" },
     userMeta: { color: "#8F8F8F", fontSize: 11, marginTop: 4 },
+    adminBadge: { color: "#ED1C24", fontWeight: "900" },
     reviewButton: {
       alignItems: "center",
       backgroundColor: "#242424",
@@ -1611,17 +2363,238 @@ const styles = mergeStyleSheets(
     statusText: { fontSize: 9, fontWeight: "900", letterSpacing: 0.5 },
     emptyText: { color: "#999999", fontSize: 14, paddingVertical: 22 },
     message: { color: "#FF7B7B", fontSize: 13, marginTop: 20 },
+    accountModalBackdrop: {
+      alignItems: "center",
+      backgroundColor: "rgba(0,0,0,0.55)",
+      flex: 1,
+      justifyContent: "center",
+      padding: 16,
+    },
+    accountModalCard: {
+      backgroundColor: "#FFFFFF",
+      borderColor: "#E2E2E2",
+      borderRadius: 14,
+      borderWidth: 1,
+      maxHeight: "92%",
+      maxWidth: 680,
+      padding: 20,
+      width: "100%",
+    },
+    accountModalHeader: {
+      alignItems: "center",
+      flexDirection: "row",
+      gap: 10,
+      marginBottom: 15,
+    },
+    accountBackButton: {
+      alignItems: "center",
+      height: 32,
+      justifyContent: "center",
+      width: 30,
+    },
+    accountModalTitle: {
+      color: "#111111",
+      flex: 1,
+      fontSize: 19,
+      fontWeight: "800",
+    },
+    accountNotice: { color: "#237346", fontSize: 12, marginBottom: 10 },
+    accountSearchBox: {
+      alignItems: "center",
+      backgroundColor: "#FFFFFF",
+      borderColor: "#DADADA",
+      borderRadius: 8,
+      borderWidth: 1,
+      flexDirection: "row",
+      gap: 8,
+      marginBottom: 8,
+      minHeight: 42,
+      paddingHorizontal: 11,
+    },
+    accountSearchInput: {
+      color: "#111111",
+      flex: 1,
+      fontSize: 13,
+      minWidth: 0,
+      paddingVertical: 8,
+    },
+    accountList: { maxHeight: 560 },
+    accountListRow: {
+      alignItems: "center",
+      borderBottomColor: "#EAEAEA",
+      borderBottomWidth: 1,
+      flexDirection: "row",
+      gap: 8,
+      minHeight: 70,
+      paddingVertical: 10,
+    },
+    accountListDetails: { flex: 1, minWidth: 0 },
+    accountListName: { color: "#171717", fontSize: 14, fontWeight: "700" },
+    accountListMeta: { color: "#666666", fontSize: 12, marginTop: 3 },
+    accountListSub: { color: "#888888", fontSize: 10, marginTop: 3 },
+    accountMenuButton: {
+      alignItems: "center",
+      borderColor: "#DDDDDD",
+      borderRadius: 18,
+      borderWidth: 1,
+      height: 36,
+      justifyContent: "center",
+      width: 36,
+    },
+    accountEmptyText: {
+      color: "#777777",
+      fontSize: 13,
+      paddingVertical: 22,
+      textAlign: "center",
+    },
+    addAccountButton: {
+      alignItems: "center",
+      backgroundColor: "#ED1C24",
+      borderRadius: 999,
+      flexDirection: "row",
+      gap: 6,
+      justifyContent: "center",
+      marginTop: 13,
+      minHeight: 44,
+    },
+    addAccountButtonText: {
+      color: "#FFFFFF",
+      fontSize: 10,
+      fontWeight: "900",
+      letterSpacing: 1,
+    },
+    accountActionContent: { paddingTop: 4 },
+    accountActionName: {
+      color: "#111111",
+      fontSize: 17,
+      fontWeight: "800",
+    },
+    accountActionMeta: { color: "#777777", fontSize: 12, marginTop: 5 },
+    accountActionButton: {
+      alignItems: "center",
+      backgroundColor: "#F6F6F6",
+      borderColor: "#E2E2E2",
+      borderRadius: 9,
+      borderWidth: 1,
+      flexDirection: "row",
+      gap: 10,
+      marginTop: 18,
+      minHeight: 48,
+      paddingHorizontal: 13,
+    },
+    accountActionButtonText: {
+      color: "#333333",
+      fontSize: 12,
+      fontWeight: "800",
+    },
+    adminCheckboxRow: {
+      alignItems: "center",
+      borderColor: "#E2E2E2",
+      borderRadius: 9,
+      borderWidth: 1,
+      flexDirection: "row",
+      gap: 11,
+      marginTop: 10,
+      minHeight: 50,
+      paddingHorizontal: 13,
+      paddingVertical: 9,
+    },
+    adminCheckbox: {
+      alignItems: "center",
+      backgroundColor: "#FFFFFF",
+      borderColor: "#BDBDBD",
+      borderRadius: 4,
+      borderWidth: 1,
+      height: 22,
+      justifyContent: "center",
+      width: 22,
+    },
+    adminCheckboxSelected: {
+      backgroundColor: "#ED1C24",
+      borderColor: "#ED1C24",
+    },
+    adminCheckboxCopy: { flex: 1 },
+    accountSelfAdminNote: { color: "#777777", fontSize: 10, marginTop: 3 },
+    accountDisabledAction: { opacity: 0.65 },
+    accountFormScroll: { maxHeight: 640 },
+    assignmentFormScroll: { flexShrink: 1, maxHeight: 460 },
+    accountFieldLabel: {
+      color: "#666666",
+      fontSize: 9,
+      fontWeight: "800",
+      letterSpacing: 0.9,
+      marginBottom: 5,
+      marginTop: 3,
+    },
+    accountField: {
+      backgroundColor: "#FFFFFF",
+      borderColor: "#DADADA",
+      borderRadius: 8,
+      borderWidth: 1,
+      color: "#111111",
+      fontSize: 14,
+      height: 43,
+      marginBottom: 9,
+      paddingHorizontal: 11,
+    },
+    accountError: { color: "#B3261E", fontSize: 12, marginTop: 11 },
+    accountPrimaryButton: {
+      alignItems: "center",
+      backgroundColor: "#ED1C24",
+      borderRadius: 999,
+      justifyContent: "center",
+      marginTop: 14,
+      minHeight: 44,
+      paddingHorizontal: 17,
+    },
+    accountPrimaryButtonText: {
+      color: "#FFFFFF",
+      fontSize: 10,
+      fontWeight: "900",
+      letterSpacing: 0.8,
+    },
+    accountConfirmContent: { paddingTop: 3 },
+    accountConfirmMessage: {
+      color: "#333333",
+      fontSize: 14,
+      lineHeight: 21,
+    },
+    accountConfirmActions: {
+      flexDirection: "row",
+      gap: 9,
+      justifyContent: "flex-end",
+      marginTop: 12,
+    },
+    accountCancelButton: {
+      alignItems: "center",
+      borderColor: "#D7D7D7",
+      borderRadius: 999,
+      borderWidth: 1,
+      justifyContent: "center",
+      marginTop: 14,
+      minHeight: 44,
+      paddingHorizontal: 17,
+    },
+    accountCancelButtonText: {
+      color: "#444444",
+      fontSize: 10,
+      fontWeight: "900",
+      letterSpacing: 0.8,
+    },
     modalBackdrop: {
       backgroundColor: "rgba(0,0,0,0.76)",
       flex: 1,
       justifyContent: "flex-end",
     },
+    keyboardModalFrame: { flex: 1 },
     modalCard: {
       backgroundColor: "#141414",
       borderColor: "#333333",
+      flexShrink: 1,
       borderTopLeftRadius: 18,
       borderTopRightRadius: 18,
       borderWidth: 1,
+      maxHeight: "95%",
       padding: 24,
       paddingBottom: 36,
     },

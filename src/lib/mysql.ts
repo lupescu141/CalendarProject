@@ -58,6 +58,14 @@ export interface UserInput {
   email: string;
 }
 
+export interface UserProfileInput {
+  firstname: string;
+  surname: string;
+  username: string;
+  facility: string;
+  email: string;
+}
+
 export interface AssignmentInput {
   assigned_to_user_id: number;
   name: string;
@@ -72,6 +80,10 @@ export interface AssignmentInput {
 export interface FacilityInput {
   name: string;
   location: string;
+}
+
+function normalizeUser(user: UserRecord): UserRecord {
+  return { ...user, admin: Boolean(user.admin) };
 }
 
 let pool: Pool | undefined;
@@ -183,7 +195,7 @@ export async function listUsers(): Promise<UserRecord[]> {
     "SELECT id, firstname, surname, username, admin, facility, email FROM users ORDER BY id DESC",
   );
 
-  return rows as UserRecord[];
+  return (rows as UserRecord[]).map(normalizeUser);
 }
 
 export async function getUserById(id: number): Promise<UserRecord | null> {
@@ -193,7 +205,65 @@ export async function getUserById(id: number): Promise<UserRecord | null> {
   );
 
   const users = rows as UserRecord[];
-  return users[0] ?? null;
+  return users[0] ? normalizeUser(users[0]) : null;
+}
+
+export async function getUserPasswordById(id: number): Promise<string | null> {
+  const [rows] = await getPool().execute<RowDataPacket[]>(
+    "SELECT password FROM users WHERE id = ?",
+    [id],
+  );
+  return (rows[0] as { password: string } | undefined)?.password ?? null;
+}
+
+export async function updateUserEmail(
+  id: number,
+  email: string,
+): Promise<UserRecord | null> {
+  await getPool().execute("UPDATE users SET email = ? WHERE id = ?", [email, id]);
+  return getUserById(id);
+}
+
+export async function updateUserProfile(
+  id: number,
+  user: UserProfileInput,
+  password?: string,
+): Promise<UserRecord | null> {
+  if (password === undefined) {
+    await getPool().execute(
+      `UPDATE users
+        SET firstname = ?, surname = ?, username = ?, facility = ?, email = ?
+        WHERE id = ?`,
+      [user.firstname, user.surname, user.username, user.facility, user.email, id],
+    );
+  } else {
+    await getPool().execute(
+      `UPDATE users
+        SET firstname = ?, surname = ?, username = ?, facility = ?, email = ?, password = ?
+        WHERE id = ?`,
+      [user.firstname, user.surname, user.username, user.facility, user.email, password, id],
+    );
+  }
+  return getUserById(id);
+}
+
+export async function updateUserAdmin(
+  id: number,
+  admin: boolean,
+): Promise<UserRecord | null> {
+  await getPool().execute("UPDATE users SET admin = ? WHERE id = ?", [admin, id]);
+  return getUserById(id);
+}
+
+export async function updateUserPassword(
+  id: number,
+  password: string,
+): Promise<boolean> {
+  const [result] = await getPool().execute<ResultSetHeader>(
+    "UPDATE users SET password = ? WHERE id = ?",
+    [password, id],
+  );
+  return result.affectedRows > 0;
 }
 
 export async function getUserByUsername(
@@ -205,7 +275,7 @@ export async function getUserByUsername(
   );
 
   const users = rows as UserRecord[];
-  return users[0] ?? null;
+  return users[0] ? normalizeUser(users[0]) : null;
 }
 
 export async function getUserByEmail(
@@ -217,7 +287,7 @@ export async function getUserByEmail(
   );
 
   const users = rows as UserRecord[];
-  return users[0] ?? null;
+  return users[0] ? normalizeUser(users[0]) : null;
 }
 
 export async function createUser(user: UserInput): Promise<UserRecord | null> {
@@ -340,6 +410,54 @@ export async function createAssignment(
   );
 
   return getAssignmentById(result.insertId);
+}
+
+export async function createBroadcastAssignments(
+  assignment: Omit<AssignmentInput, "assigned_to_user_id" | "facility">,
+): Promise<number> {
+  const connection = await getPool().getConnection();
+  let transactionStarted = false;
+
+  try {
+    await connection.beginTransaction();
+    transactionStarted = true;
+
+    const [users] = await connection.execute<RowDataPacket[]>(
+      "SELECT id, facility FROM users",
+    );
+    if (users.length === 0) {
+      await connection.rollback();
+      transactionStarted = false;
+      return 0;
+    }
+
+    const placeholders = users.map(() => "(?, ?, ?, ?, ?, ?, ?, ?)").join(", ");
+    const values = users.flatMap((user) => [
+      assignment.name,
+      assignment.description,
+      assignment.feedback ?? null,
+      assignment.status ?? 0,
+      user.facility,
+      assignment.end_date,
+      assignment.important ?? 0,
+      user.id,
+    ]);
+    const [result] = await connection.execute<ResultSetHeader>(
+      `INSERT INTO assignments
+        (name, description, feedback, status, facility, end_date, important, assigned_to_user_id)
+        VALUES ${placeholders}`,
+      values,
+    );
+
+    await connection.commit();
+    transactionStarted = false;
+    return result.affectedRows;
+  } catch (error) {
+    if (transactionStarted) await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
 }
 
 export async function updateAssignment(
@@ -612,10 +730,15 @@ export async function deleteFacility(id: number): Promise<boolean> {
 export const users = {
   list: listUsers,
   getById: getUserById,
+  getPasswordById: getUserPasswordById,
   getByUsername: getUserByUsername,
   getByEmail: getUserByEmail,
   create: createUser,
   update: updateUser,
+  updateProfile: updateUserProfile,
+  updateAdmin: updateUserAdmin,
+  updateEmail: updateUserEmail,
+  updatePassword: updateUserPassword,
   remove: deleteUser,
 };
 
@@ -623,6 +746,7 @@ export const assignments = {
   list: listAssignments,
   getById: getAssignmentById,
   create: createAssignment,
+  createBroadcast: createBroadcastAssignments,
   update: updateAssignment,
   updateStatus: updateAssignmentStatus,
   updateFeedback: updateAssignmentFeedback,

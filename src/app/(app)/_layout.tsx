@@ -66,6 +66,21 @@ export default function AppLayout() {
           }}
         />
         <Drawer.Screen
+          name="settings"
+          options={{
+            drawerLabel: "Settings",
+            headerTitle: "Settings",
+            headerTitleAlign: "center",
+            drawerIcon: ({ size, color }) => (
+              <Ionicons
+                name="settings-outline"
+                size={size}
+                color="#333333"
+              />
+            ),
+          }}
+        />
+        <Drawer.Screen
           name="index"
           options={{
             drawerLabel: "Sign out",

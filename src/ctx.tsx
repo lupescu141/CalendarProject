@@ -7,6 +7,7 @@ import { useStorageState } from "./useStorageState";
 const AuthContext = createContext<{
   signIn: (credentials: SignInCredentials) => Promise<UserRecord>;
   signOut: () => void;
+  updateCurrentUser: (user: UserRecord) => void;
   currentUser: UserRecord | null;
   session?: string | null;
   isLoading: boolean;
@@ -51,6 +52,9 @@ export function SessionProvider({ children }: PropsWithChildren) {
         },
         signOut: () => {
           setSession(null);
+        },
+        updateCurrentUser: (user) => {
+          setSession(JSON.stringify(user));
         },
         currentUser,
         session,

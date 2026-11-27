@@ -11,6 +11,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { AssignmentAttachments } from "../../components/assignment-attachments";
 import { SignOutPrompt } from "../../components/sign-out-prompt";
 import { useSession } from "../../ctx";
@@ -23,8 +24,6 @@ import {
   type AssignmentRecord,
 } from "../../lib/adminApi";
 import { mergeStyleSheets } from "../../lib/mergeStyleSheets";
-import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
-
 type FeedbackMessage = { speaker: string; text: string };
 type DealershipTab = "tasks" | "upcoming" | "messages";
 
@@ -840,141 +839,133 @@ export default function Calendar() {
                       <Ionicons name="close" size={22} color="#222222" />
                     </Pressable>
                   </View>
-                  <ScrollView
+                  <KeyboardAwareScrollView
+                    bottomOffset={95}
                     contentContainerStyle={styles.detailContent}
                     keyboardShouldPersistTaps="handled"
                     showsVerticalScrollIndicator={false}
                   >
-                    <KeyboardAwareScrollView
-                      bottomOffset={95}
-                      contentContainerStyle={styles.container}
-                    >
-                      <View style={styles.detailMetaRow}>
-                        <Text style={styles.detailMeta}>
-                          DUE {formatDate(selectedAssignment.end_date)}
-                        </Text>
-                        <Text
-                          style={[
-                            styles.detailStatus,
-                            {
-                              backgroundColor:
-                                statusColors[selectedAssignment.status] ??
-                                statusColors[0],
-                              color:
-                                statusTextColors[selectedAssignment.status] ??
-                                statusTextColors[0],
-                            },
-                          ]}
-                        >
-                          {statusLabel(selectedAssignment.status)}
-                        </Text>
-                      </View>
-                      <Text style={styles.statusPrompt}>UPDATE STATUS</Text>
-                      <View style={styles.assignmentStatusOptions}>
-                        {statuses.map((status) => (
-                          <Pressable
-                            accessibilityLabel={`Set assignment status to ${statusLabels[status]}`}
-                            accessibilityRole="button"
-                            disabled={statusUpdating}
-                            key={status}
-                            onPress={() => void changeAssignmentStatus(status)}
-                            style={[
-                              styles.assignmentStatusOption,
-                              { backgroundColor: statusColors[status] },
-                              selectedAssignment.status === status &&
-                                styles.selectedAssignmentStatus,
-                              statusUpdating && styles.disabledButton,
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                styles.assignmentStatusText,
-                                { color: statusTextColors[status] },
-                              ]}
-                            >
-                              {statusLabels[status]}
-                            </Text>
-                          </Pressable>
-                        ))}
-                      </View>
-                      <Text style={styles.assignmentDescription}>
-                        {selectedAssignment.description}
+                    <View style={styles.detailMetaRow}>
+                      <Text style={styles.detailMeta}>
+                        DUE {formatDate(selectedAssignment.end_date)}
                       </Text>
-                      <View style={styles.chatHeader}>
-                        <Text style={styles.sectionTitle}>CONVERSATION</Text>
-                        <Ionicons
-                          name="chatbubbles-outline"
-                          size={17}
-                          color="#777777"
-                        />
-                      </View>
-                      {parseFeedback(selectedAssignment.feedback).map(
-                        (entry, index) => {
-                          const isUser = entry.speaker.toUpperCase() === "USER";
-                          const isNotification =
-                            entry.speaker.toUpperCase() === "NOTIFICATION";
-                          return (
-                            <View
-                              key={`${entry.speaker}-${index}`}
-                              style={[
-                                styles.chatBubble,
-                                isUser && styles.userBubble,
-                                isNotification && styles.notificationBubble,
-                              ]}
-                            >
-                              <Text style={styles.chatSpeaker}>
-                                {isUser ? "YOU" : entry.speaker.toUpperCase()}
-                              </Text>
-                              <Text style={styles.chatText}>{entry.text}</Text>
-                            </View>
-                          );
-                        },
-                      )}
-                      {!selectedAssignment.feedback && (
-                        <Text style={styles.emptyCopy}>
-                          No messages yet. Start the conversation with your
-                          admin.
-                        </Text>
-                      )}
-                      <AssignmentAttachments
-                        assignmentId={selectedAssignment.id}
-                        uploadedBy="USER"
-                        userId={userId}
-                      />
-                      <TextInput
-                        accessibilityLabel="Message to admin"
-                        multiline
-                        onChangeText={setChatDraft}
-                        placeholder="Write a message to your admin..."
-                        placeholderTextColor="#999999"
-                        style={styles.chatInput}
-                        value={chatDraft}
-                      />
-                      {!!error && (
-                        <Text
-                          accessibilityRole="alert"
-                          style={styles.chatError}
-                        >
-                          {error}
-                        </Text>
-                      )}
-                      <Pressable
-                        accessibilityRole="button"
-                        disabled={messageSending || !chatDraft.trim()}
-                        onPress={() => void sendMessage()}
+                      <Text
                         style={[
-                          styles.sendButton,
-                          (messageSending || !chatDraft.trim()) &&
-                            styles.disabledButton,
+                          styles.detailStatus,
+                          {
+                            backgroundColor:
+                              statusColors[selectedAssignment.status] ??
+                              statusColors[0],
+                            color:
+                              statusTextColors[selectedAssignment.status] ??
+                              statusTextColors[0],
+                          },
                         ]}
                       >
-                        <Text style={styles.sendButtonText}>
-                          {messageSending ? "SENDING..." : "SEND MESSAGE"}
-                        </Text>
-                        <Ionicons name="send" size={17} color="#FFFFFF" />
-                      </Pressable>
-                    </KeyboardAwareScrollView>
-                  </ScrollView>
+                        {statusLabel(selectedAssignment.status)}
+                      </Text>
+                    </View>
+                    <Text style={styles.statusPrompt}>UPDATE STATUS</Text>
+                    <View style={styles.assignmentStatusOptions}>
+                      {statuses.map((status) => (
+                        <Pressable
+                          accessibilityLabel={`Set assignment status to ${statusLabels[status]}`}
+                          accessibilityRole="button"
+                          disabled={statusUpdating}
+                          key={status}
+                          onPress={() => void changeAssignmentStatus(status)}
+                          style={[
+                            styles.assignmentStatusOption,
+                            { backgroundColor: statusColors[status] },
+                            selectedAssignment.status === status &&
+                              styles.selectedAssignmentStatus,
+                            statusUpdating && styles.disabledButton,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.assignmentStatusText,
+                              { color: statusTextColors[status] },
+                            ]}
+                          >
+                            {statusLabels[status]}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                    <Text style={styles.assignmentDescription}>
+                      {selectedAssignment.description}
+                    </Text>
+                    <View style={styles.chatHeader}>
+                      <Text style={styles.sectionTitle}>CONVERSATION</Text>
+                      <Ionicons
+                        name="chatbubbles-outline"
+                        size={17}
+                        color="#777777"
+                      />
+                    </View>
+                    {parseFeedback(selectedAssignment.feedback).map(
+                      (entry, index) => {
+                        const isUser = entry.speaker.toUpperCase() === "USER";
+                        const isNotification =
+                          entry.speaker.toUpperCase() === "NOTIFICATION";
+                        return (
+                          <View
+                            key={`${entry.speaker}-${index}`}
+                            style={[
+                              styles.chatBubble,
+                              isUser && styles.userBubble,
+                              isNotification && styles.notificationBubble,
+                            ]}
+                          >
+                            <Text style={styles.chatSpeaker}>
+                              {isUser ? "YOU" : entry.speaker.toUpperCase()}
+                            </Text>
+                            <Text style={styles.chatText}>{entry.text}</Text>
+                          </View>
+                        );
+                      },
+                    )}
+                    {!selectedAssignment.feedback && (
+                      <Text style={styles.emptyCopy}>
+                        No messages yet. Start the conversation with your admin.
+                      </Text>
+                    )}
+                    <AssignmentAttachments
+                      assignmentId={selectedAssignment.id}
+                      uploadedBy="USER"
+                      userId={userId}
+                    />
+                    <TextInput
+                      accessibilityLabel="Message to admin"
+                      multiline
+                      onChangeText={setChatDraft}
+                      placeholder="Write a message to your admin..."
+                      placeholderTextColor="#999999"
+                      style={styles.chatInput}
+                      value={chatDraft}
+                    />
+                    {!!error && (
+                      <Text accessibilityRole="alert" style={styles.chatError}>
+                        {error}
+                      </Text>
+                    )}
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={messageSending || !chatDraft.trim()}
+                      onPress={() => void sendMessage()}
+                      style={[
+                        styles.sendButton,
+                        (messageSending || !chatDraft.trim()) &&
+                          styles.disabledButton,
+                      ]}
+                    >
+                      <Text style={styles.sendButtonText}>
+                        {messageSending ? "SENDING..." : "SEND MESSAGE"}
+                      </Text>
+                      <Ionicons name="send" size={17} color="#FFFFFF" />
+                    </Pressable>
+                  </KeyboardAwareScrollView>
                 </>
               )}
             </View>

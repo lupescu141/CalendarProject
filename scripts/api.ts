@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 
-import { acknowledgeAssignmentNotification, acknowledgeUserAssignmentNotification, appendUserAssignmentMessage, createAssignment, createAssignmentAttachment, createTables, getAssignmentAttachment, getAssignmentById, listAssignmentAttachments, listAssignments, listUserAssignments, listUserNotifications, listUsers, notifyAssignment, updateAssignmentDetails, updateAssignmentFeedback, updateAssignmentStatus, updateUserAssignmentStatus } from "../src/lib/mysql";
-import { authenticateUser, createUser } from "../src/lib/passwordAuth";
+import { acknowledgeAssignmentNotification, acknowledgeUserAssignmentNotification, appendUserAssignmentMessage, createAssignment, createAssignmentAttachment, createBroadcastAssignments, createTables, getAssignmentAttachment, getAssignmentById, getUserById, listAssignmentAttachments, listAssignments, listUserAssignments, listUserNotifications, listUsers, notifyAssignment, updateAssignmentDetails, updateAssignmentFeedback, updateAssignmentStatus, updateUserAdmin, updateUserAssignmentStatus, updateUserEmail } from "../src/lib/mysql";
+import { authenticateUser, changeUserPassword, createUser, updateUserAccount } from "../src/lib/passwordAuth";
 
 const port = Number(process.env.API_PORT || 3000);
 const maxAttachmentSize = 10 * 1024 * 1024;
@@ -59,6 +59,32 @@ function attachmentPayload(value: unknown) {
   };
 }
 
+function validText(value: unknown, maxLength: number): value is string {
+  return typeof value === "string" && value.trim().length > 0 && value.length <= maxLength;
+}
+
+function validEmail(value: unknown): value is string {
+  return typeof value === "string" &&
+    value.length <= 255 &&
+    /^\S+@\S+\.\S+$/.test(value.trim());
+}
+
+async function isAdminActor(
+  userId: unknown,
+  password: unknown,
+): Promise<boolean> {
+  if (
+    typeof userId !== "number" ||
+    !Number.isSafeInteger(userId) ||
+    typeof password !== "string" ||
+    !password
+  ) return false;
+  const user = await getUserById(userId);
+  return Boolean(
+    user?.admin && (await authenticateUser(user.email, password)),
+  );
+}
+
 const server = createServer(async (request, response) => {
   if (request.method === "OPTIONS") {
     sendJson(response, 204, null);
@@ -104,6 +130,170 @@ const server = createServer(async (request, response) => {
         }
         throw error;
       }
+      return;
+    }
+
+    if (request.method === "POST" && request.url === "/users") {
+      const body = await readBody(request);
+      if (
+        !validText(body.firstname, 100) ||
+        !validText(body.surname, 100) ||
+        !validText(body.username, 100) ||
+        !validText(body.facility, 150) ||
+        !validEmail(body.email) ||
+        typeof body.password !== "string" ||
+        !body.password ||
+        typeof body.admin !== "boolean" ||
+        typeof body.adminPassword !== "string" ||
+        !body.adminPassword ||
+        typeof body.adminUserId !== "number" ||
+        !Number.isSafeInteger(body.adminUserId)
+      ) {
+        sendJson(response, 400, { error: "All account fields and a valid adminUserId are required" });
+        return;
+      }
+      if (!(await isAdminActor(body.adminUserId, body.adminPassword))) {
+        sendJson(response, 403, { error: "Admin privileges are required" });
+        return;
+      }
+
+      try {
+        const user = await createUser({
+          firstname: body.firstname.trim(),
+          surname: body.surname.trim(),
+          username: body.username.trim(),
+          password: body.password,
+          facility: body.facility.trim(),
+          email: body.email.trim(),
+          admin: body.admin,
+        });
+        sendJson(response, user ? 201 : 500, user || { error: "Account could not be created" });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ER_DUP_ENTRY") {
+          sendJson(response, 409, { error: "That username or email is already registered" });
+          return;
+        }
+        throw error;
+      }
+      return;
+    }
+
+    const managedUserMatch = request.url?.match(/^\/users\/(\d+)\/account$/);
+    if (request.method === "PATCH" && managedUserMatch) {
+      const body = await readBody(request);
+      if (
+        !validText(body.firstname, 100) ||
+        !validText(body.surname, 100) ||
+        !validText(body.username, 100) ||
+        !validText(body.facility, 150) ||
+        !validEmail(body.email) ||
+        (body.password !== undefined &&
+          (typeof body.password !== "string" || !body.password)) ||
+        typeof body.adminPassword !== "string" ||
+        !body.adminPassword ||
+        typeof body.adminUserId !== "number" ||
+        !Number.isSafeInteger(body.adminUserId)
+      ) {
+        sendJson(response, 400, { error: "Valid account details and adminUserId are required" });
+        return;
+      }
+      if (!(await isAdminActor(body.adminUserId, body.adminPassword))) {
+        sendJson(response, 403, { error: "Admin privileges are required" });
+        return;
+      }
+
+      try {
+        const user = await updateUserAccount(Number(managedUserMatch[1]), {
+          firstname: body.firstname.trim(),
+          surname: body.surname.trim(),
+          username: body.username.trim(),
+          facility: body.facility.trim(),
+          email: body.email.trim(),
+          ...(body.password ? { password: body.password } : {}),
+        });
+        sendJson(response, user ? 200 : 404, user || { error: "User not found" });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ER_DUP_ENTRY") {
+          sendJson(response, 409, { error: "That username or email is already registered" });
+          return;
+        }
+        throw error;
+      }
+      return;
+    }
+
+    const managedUserAdminMatch = request.url?.match(/^\/users\/(\d+)\/admin$/);
+    if (request.method === "PATCH" && managedUserAdminMatch) {
+      const body = await readBody(request);
+      if (
+        typeof body.admin !== "boolean" ||
+        typeof body.adminPassword !== "string" ||
+        !body.adminPassword ||
+        typeof body.adminUserId !== "number" ||
+        !Number.isSafeInteger(body.adminUserId)
+      ) {
+        sendJson(response, 400, { error: "admin and a valid adminUserId are required" });
+        return;
+      }
+      if (!(await isAdminActor(body.adminUserId, body.adminPassword))) {
+        sendJson(response, 403, { error: "Admin privileges are required" });
+        return;
+      }
+      const targetUserId = Number(managedUserAdminMatch[1]);
+      if (targetUserId === body.adminUserId && !body.admin) {
+        sendJson(response, 400, { error: "You cannot remove your own admin privileges" });
+        return;
+      }
+
+      const user = await updateUserAdmin(targetUserId, body.admin);
+      sendJson(response, user ? 200 : 404, user || { error: "User not found" });
+      return;
+    }
+
+    const userEmailMatch = request.url?.match(/^\/users\/(\d+)\/email$/);
+    if (request.method === "PATCH" && userEmailMatch) {
+      const body = await readBody(request);
+      if (typeof body.email !== "string" || !/^\S+@\S+\.\S+$/.test(body.email.trim())) {
+        sendJson(response, 400, { error: "A valid email address is required" });
+        return;
+      }
+
+      try {
+        const user = await updateUserEmail(Number(userEmailMatch[1]), body.email.trim());
+        sendJson(response, user ? 200 : 404, user || { error: "User not found" });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ER_DUP_ENTRY") {
+          sendJson(response, 409, { error: "That email address is already registered" });
+          return;
+        }
+        throw error;
+      }
+      return;
+    }
+
+    const userPasswordMatch = request.url?.match(/^\/users\/(\d+)\/password$/);
+    if (request.method === "PATCH" && userPasswordMatch) {
+      const body = await readBody(request);
+      if (
+        typeof body.currentPassword !== "string" ||
+        !body.currentPassword ||
+        typeof body.newPassword !== "string" ||
+        !body.newPassword
+      ) {
+        sendJson(response, 400, { error: "Current and new passwords are required" });
+        return;
+      }
+
+      const updated = await changeUserPassword(
+        Number(userPasswordMatch[1]),
+        body.currentPassword,
+        body.newPassword,
+      );
+      sendJson(
+        response,
+        updated ? 200 : 401,
+        updated ? { success: true } : { error: "Current password is incorrect" },
+      );
       return;
     }
 
@@ -238,6 +428,33 @@ const server = createServer(async (request, response) => {
         sendJson(response, attachment ? 201 : 500, attachment || { error: "Attachment could not be saved" });
         return;
       }
+    }
+
+    if (request.method === "POST" && request.url === "/assignments/broadcast") {
+      const body = await readBody(request);
+      if (
+        typeof body.name !== "string" ||
+        !body.name.trim() ||
+        typeof body.description !== "string" ||
+        !body.description.trim() ||
+        typeof body.end_date !== "string" ||
+        !/^\d{4}-\d{2}-\d{2} 23:59:59$/.test(body.end_date)
+      ) {
+        sendJson(response, 400, { error: "name, description, and a valid end_date are required" });
+        return;
+      }
+
+      const count = await createBroadcastAssignments({
+        name: body.name.trim(),
+        description: body.description.trim(),
+        end_date: body.end_date,
+      });
+      sendJson(
+        response,
+        count > 0 ? 201 : 409,
+        count > 0 ? { count } : { error: "There are no users to receive this assignment" },
+      );
+      return;
     }
 
     if (request.method === "POST" && request.url === "/assignments") {
