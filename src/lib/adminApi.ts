@@ -19,6 +19,26 @@ export interface AssignmentInput {
   end_date: string;
 }
 
+export interface BroadcastAssignmentInput {
+  name: string;
+  description: string;
+  end_date: string;
+}
+
+export interface AccountProfileInput {
+  firstname: string;
+  surname: string;
+  username: string;
+  email: string;
+  facility: string;
+  password?: string;
+}
+
+export interface NewAccountInput extends Omit<AccountProfileInput, "password"> {
+  password: string;
+  admin: boolean;
+}
+
 export interface AssignmentRecord {
   id: number;
   name: string;
@@ -105,6 +125,41 @@ export function listUsers(): Promise<UserRecord[]> {
   return apiRequest<UserRecord[]>("/users");
 }
 
+export function updateManagedUser(
+  userId: number,
+  adminUserId: number,
+  adminPassword: string,
+  account: AccountProfileInput,
+): Promise<UserRecord> {
+  return apiRequest<UserRecord>(`/users/${userId}/account`, {
+    body: JSON.stringify({ ...account, adminUserId, adminPassword }),
+    method: "PATCH",
+  });
+}
+
+export function updateUserAdminStatus(
+  userId: number,
+  adminUserId: number,
+  adminPassword: string,
+  admin: boolean,
+): Promise<UserRecord> {
+  return apiRequest<UserRecord>(`/users/${userId}/admin`, {
+    body: JSON.stringify({ admin, adminUserId, adminPassword }),
+    method: "PATCH",
+  });
+}
+
+export function createManagedUser(
+  adminUserId: number,
+  adminPassword: string,
+  account: NewAccountInput,
+): Promise<UserRecord> {
+  return apiRequest<UserRecord>("/users", {
+    body: JSON.stringify({ ...account, adminUserId, adminPassword }),
+    method: "POST",
+  });
+}
+
 export function listAssignments(facility: string): Promise<AssignmentRecord[]> {
   return apiRequest<AssignmentRecord[]>(`/assignments?facility=${encodeURIComponent(facility)}`);
 }
@@ -169,6 +224,36 @@ export function createAssignment(assignment: AssignmentInput) {
   return apiRequest("/assignments", {
     body: JSON.stringify(assignment),
     method: "POST",
+  });
+}
+
+export function createBroadcastAssignment(
+  assignment: BroadcastAssignmentInput,
+): Promise<{ count: number }> {
+  return apiRequest<{ count: number }>("/assignments/broadcast", {
+    body: JSON.stringify(assignment),
+    method: "POST",
+  });
+}
+
+export function updateUserEmail(
+  userId: number,
+  email: string,
+): Promise<UserRecord> {
+  return apiRequest<UserRecord>(`/users/${userId}/email`, {
+    body: JSON.stringify({ email }),
+    method: "PATCH",
+  });
+}
+
+export function updateUserPassword(
+  userId: number,
+  currentPassword: string,
+  newPassword: string,
+): Promise<{ success: boolean }> {
+  return apiRequest<{ success: boolean }>(`/users/${userId}/password`, {
+    body: JSON.stringify({ currentPassword, newPassword }),
+    method: "PATCH",
   });
 }
 

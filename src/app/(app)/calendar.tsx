@@ -11,6 +11,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { AssignmentAttachments } from "../../components/assignment-attachments";
 import { SignOutPrompt } from "../../components/sign-out-prompt";
 import { useSession } from "../../ctx";
@@ -23,7 +24,6 @@ import {
   type AssignmentRecord,
 } from "../../lib/adminApi";
 import { mergeStyleSheets } from "../../lib/mergeStyleSheets";
-
 type FeedbackMessage = { speaker: string; text: string };
 type DealershipTab = "tasks" | "upcoming" | "messages";
 
@@ -839,7 +839,8 @@ export default function Calendar() {
                       <Ionicons name="close" size={22} color="#222222" />
                     </Pressable>
                   </View>
-                  <ScrollView
+                  <KeyboardAwareScrollView
+                    bottomOffset={95}
                     contentContainerStyle={styles.detailContent}
                     keyboardShouldPersistTaps="handled"
                     showsVerticalScrollIndicator={false}
@@ -964,7 +965,7 @@ export default function Calendar() {
                       </Text>
                       <Ionicons name="send" size={17} color="#FFFFFF" />
                     </Pressable>
-                  </ScrollView>
+                  </KeyboardAwareScrollView>
                 </>
               )}
             </View>
@@ -1027,6 +1028,12 @@ const baseStyles = StyleSheet.create({
     paddingBottom: 40,
     paddingHorizontal: 24,
     paddingTop: 24,
+  },
+  container: {
+    flex: 1,
+    backgroundColor: "#FFFFFF",
+
+    fontFamily: "Sora",
   },
   header: {
     alignItems: "center",
