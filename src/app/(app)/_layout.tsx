@@ -6,7 +6,6 @@ import { useEffect } from "react";
 import "react-native-gesture-handler";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { Stack } from "expo-router";
-import * as SplashScreen from "expo-splash-screen";
 SplashScreen.preventAutoHideAsync();
 
 export default function AppLayout() {
@@ -74,11 +73,7 @@ export default function AppLayout() {
             headerTitle: "Settings",
             headerTitleAlign: "center",
             drawerIcon: ({ size, color }) => (
-              <Ionicons
-                name="settings-outline"
-                size={size}
-                color="#333333"
-              />
+              <Ionicons name="settings-outline" size={size} color="#333333" />
             ),
           }}
         />
