@@ -1,6 +1,4 @@
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
-import { extname, isAbsolute, relative, resolve, sep } from "node:path";
 
 import { acknowledgeAssignmentNotification, acknowledgeUserAssignmentNotification, appendUserAssignmentMessage, createAssignment, createAssignmentAttachment, createBroadcastAssignments, createTables, getAssignmentAttachment, getAssignmentById, getUserById, listAssignmentAttachments, listAssignments, listUserAssignments, listUserNotifications, listUsers, notifyAssignment, updateAssignmentDetails, updateAssignmentFeedback, updateAssignmentStatus, updateUserAdmin, updateUserAssignmentStatus, updateUserEmail } from "../src/lib/mysql";
 import { authenticateUser, changeUserPassword, createUser, updateUserAccount } from "../src/lib/passwordAuth";
@@ -522,7 +520,6 @@ const server = createServer(async (request, response) => {
       return;
     }
 
-    if (options.staticDir && await serveStaticFile(request, response, options.staticDir)) return;
     sendJson(response, 404, { error: "Not found" });
   } catch (error) {
     console.error(error);
@@ -532,21 +529,11 @@ const server = createServer(async (request, response) => {
         : "The database request failed",
     });
   }
+});
 
-  return {
-    port: address.port,
-    close: () => new Promise<void>((resolveClose, rejectClose) => {
-      server.close((error) => error ? rejectClose(error) : resolveClose());
-    }),
-  };
-}
-
-if (require.main === module) {
-  startApiServer()
-    .then(({ port }) => console.log(`API listening on http://${process.env.API_HOST || "0.0.0.0"}:${port}`))
-    .catch(async (error) => {
-      console.error("Could not initialize the API:", error);
-      await closeDatabase();
-      process.exitCode = 1;
+createTables()
+  .then(() => server.listen(port, "0.0.0.0", () => console.log(`API listening on http://0.0.0.0:${port}`)))
+  .catch((error) => {
+    console.error("Could not initialize the database:", error);
+    process.exitCode = 1;
   });
-}
